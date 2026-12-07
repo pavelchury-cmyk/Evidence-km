@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#1565c0"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icons/icon-192.png"><title>Evidence kilometrů</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;max-width:540px;margin:auto;padding:18px;background:#f4f6f9;color:#18212b}h1{color:#1565c0;margin:0}.muted{color:#667085;font-size:14px}.card{background:white;padding:16px;border-radius:15px;margin:12px 0;box-shadow:0 2px 10px #0001}label{display:block;font-weight:650;margin:10px 0 5px}input,textarea{width:100%;padding:13px;border:1px solid #ccd3da;border-radius:10px;font-size:17px;font-family:inherit}button{width:100%;padding:13px;border:0;border-radius:10px;background:#1565c0;color:white;font-size:16px;font-weight:700;margin-top:10px}.secondary{background:#e9eef5;color:#18212b}.danger{background:#a32929}.total{font-size:24px;color:#1565c0;font-weight:800}.row{padding:10px 0;border-bottom:1px solid #e7e9ed}.row:last-child{border:0}[hidden]{display:none!important}
+</style></head><body>
+<h1>Evidence kilometrů</h1><p class="muted">Denní evidence směn a výjezdů</p>
+<section class="card" id="startCard"><b>Zahájení směny</b><label for="vehicle">Číslo vozidla</label><input id="vehicle" placeholder="Např. 318"><label for="start">Počáteční stav tachometru (km)</label><input id="start" type="number" inputmode="numeric" placeholder="Např. 125430"><button id="begin">Zahájit směnu</button></section>
+<section class="card" id="activeCard" hidden><b id="vehicleTitle"></b><p class="muted" id="startTime"></p><p id="last"></p><label for="newKm">Nový stav tachometru po výjezdu</label><input id="newKm" type="number" inputmode="numeric" placeholder="Zadej stav km"><button id="add">Přidat výjezd</button><p class="total" id="currentCalc">Aktuální výpočet: 0 km</p><button class="secondary" id="edit">Opravit poslední výjezd</button><button class="danger" id="close">Ukončit směnu</button></section>
+<section class="card"><b>Výjezdy aktuální směny</b><div id="trips" class="muted" style="margin-top:8px"></div><p class="total" id="total">Celkem za směnu: 0 km</p></section>
+
+
+
+
+<section class="card"><b>Uložené směny</b><div id="history" style="margin-top:8px"></div></section>
+<section class="card" id="handoffCard">
+<b>Předání vozidla kolegovi</b>
+<p class="muted">Kilometry a poznámka se předají společně jedním odkazem.</p>
+<div id="handoffVehicleInfo" class="muted"></div>
+<label for="handoffNote">Poznámka / porucha / vzkaz</label>
+<textarea id="handoffNote" rows="3" placeholder="Např. nefunkční pravý zadní maják, nutné dotankovat nebo vzkaz pro další směnu..."></textarea>
+<button class="secondary" id="shareState">Předat vozidlo kolegovi</button>
+<p class="muted" id="handoffMessage" aria-live="polite"></p>
+<div id="handoffHistory" style="margin-top:12px"></div>
+</section>
+<section class="card"><b>Export denního přehledu</b><p class="muted">Uložení uzavřených směn a historie předání včetně poznámek do jednoho souboru CSV.</p><button class="secondary" id="export">Exportovat denní přehled do CSV</button></section>
+<section class="card"><b>Správa dat</b><p class="muted">Tato akce smaže aktuální směnu, historii uzavřených směn i evidenci závad v tomto prohlížeči.</p><button class="danger" id="clearAll">Vymazat veškerou evidenci</button></section>
+<p class="muted">Záznamy se ukládají v tomto prohlížeči. Exportuj si pravidelně přehled jako zálohu.</p>
+<script>
+const KEY='evidenceKm_v2', $=id=>document.getElementById(id);
+let s={vehicle:'',last:null,total:0,trips:[],closed:[],defects:[],handoffs:[],start:null,startedAt:null,active:false};
+try{Object.assign(s,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+if(!Array.isArray(s.trips))s.trips=[];if(!Array.isArray(s.closed))s.closed=[];if(!Array.isArray(s.defects))s.defects=[];if(!Array.isArray(s.handoffs))s.handoffs=[];
+if(s.active===undefined)s.active=s.last!==null;if(s.start===undefined)s.start=s.last===null?null:s.last-(s.total||0);
+const stamp=x=>x?new Date(x).toLocaleString('cs-CZ',{dateStyle:'short',timeStyle:'short'}):'—';
+function save(){localStorage.setItem(KEY,JSON.stringify(s));render()}
+function updateCurrentCalc(){const raw=$('newKm').value;const k=Number(raw);const diff=raw!==''&&Number.isSafeInteger(k)&&s.last!==null&&k>=s.last?k-s.last:0;$('currentCalc').textContent='Aktuální výpočet: '+diff+' km'}
+$('newKm').addEventListener('input',updateCurrentCalc);
+function safe(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function currentVehicleAndKm(){
+ if(s.active&&s.vehicle&&Number.isSafeInteger(Number(s.last))&&Number(s.last)>=0)
+  return {vehicle:String(s.vehicle),km:Number(s.last)};
+ if(s.closed.length){
+  const lastClosed=s.closed[s.closed.length-1];
+  if(lastClosed&&lastClosed.vehicle&&Number.isSafeInteger(Number(lastClosed.end))&&Number(lastClosed.end)>=0)
+   return {vehicle:String(lastClosed.vehicle),km:Number(lastClosed.end)};
+ }
+ return null;
+}
+function renderHandoff(){
+ const current=currentVehicleAndKm();
+ $('handoffVehicleInfo').textContent=current
+  ? `Vozidlo ${current.vehicle} · poslední stav ${current.km} km`
+  : 'Nejprve zahaj nebo uzavři směnu, aby bylo k dispozici vozidlo a stav kilometrů.';
+ $('handoffHistory').innerHTML=s.handoffs.length
+  ? '<b>Historie předání</b>'+s.handoffs.slice().reverse().slice(0,10).map(x=>`<div class="row"><b>${stamp(x.createdAt)} · vozidlo ${safe(x.vehicle)} · ${x.direction==='přijato'?'přijato':'odesláno'}</b><br>${safe(x.km)} km<br>${x.note?safe(x.note):'<span class="muted">Bez poznámky</span>'}</div>`).join('')
+  : '<p class="muted">Zatím nebylo provedeno žádné předání.</p>';
+}
+function render(){
+ let active=s.active&&s.last!==null;$('startCard').hidden=active;$('activeCard').hidden=!active;
+ if(active){$('vehicleTitle').textContent='Vozidlo: '+s.vehicle;$('startTime').textContent='Začátek směny: '+stamp(s.startedAt);$('last').textContent='Poslední stav: '+s.last+' km';$('total').textContent='Celkem za směnu: '+s.total+' km';updateCurrentCalc()}
+ else {$('currentCalc').textContent='Aktuální výpočet: 0 km';$('total').textContent='Celkem za směnu: 0 km'}
+ $('trips').innerHTML=s.trips.length?s.trips.map((t,i)=>`<div class="row"><b>${i+1}. výjezd</b> · ${stamp(t.time||Date.now())}<br>${t.from} → ${t.to} km · <b>+${t.diff} km</b></div>`).join(''):'<p class="muted">Zatím žádné výjezdy.</p>';
+ $('edit').disabled=!s.trips.length;
+ $('history').innerHTML=s.closed.length?s.closed.slice().reverse().map(x=>`<div class="row"><b>${stamp(x.startedAt)} · vozidlo ${safe(x.vehicle)}</b><br>${x.start} → ${x.end} km · <b>celkem ${x.total} km</b></div>`).join(''):'<p class="muted">Zatím není uzavřená žádná směna.</p>';
+ renderHandoff();
+}
+$('begin').onclick=()=>{let v=$('vehicle').value.trim(),raw=$('start').value,k=Number(raw);if(!v)return alert('Zadej číslo vozidla.');if(raw===''||!Number.isSafeInteger(k)||k<0)return alert('Zadej platný počáteční stav km.');s={...s,vehicle:v,start:k,last:k,total:0,trips:[],startedAt:new Date().toISOString(),active:true};save()};
+$('add').onclick=()=>{let raw=$('newKm').value,k=Number(raw);if(!s.active)return alert('Nejdřív zahaj směnu.');if(raw===''||!Number.isSafeInteger(k)||k<s.last)return alert('Nový stav musí být celé číslo a nesmí být nižší než předchozí stav.');let d=k-s.last;s.trips.push({from:s.last,to:k,diff:d,time:new Date().toISOString()});s.last=k;s.total+=d;$('newKm').value='';save()};
+$('edit').onclick=()=>{if(!s.trips.length)return;let t=s.trips[s.trips.length-1],raw=prompt('Správný stav tachometru posledního výjezdu:',t.to);if(raw===null)return;let k=Number(raw);if(raw.trim()===''||!Number.isSafeInteger(k)||k<t.from)return alert('Zadej platný stav km.');s.total-=t.diff;t.to=k;t.diff=k-t.from;s.total+=t.diff;s.last=k;save()};
+$('close').onclick=()=>{if(!confirm('Ukončit směnu vozidla '+s.vehicle+'? Celkem '+s.total+' km.'))return;s.closed.push({vehicle:s.vehicle,start:s.start,end:s.last,total:s.total,startedAt:s.startedAt,endedAt:new Date().toISOString()});s.vehicle='';s.start=null;s.last=null;s.total=0;s.trips=[];s.startedAt=null;s.active=false;save()};
+$('clearAll').onclick=()=>{if(!confirm('Opravdu vymazat veškerou evidenci? Smaže se aktuální směna, historie směn i historie předání v tomto prohlížeči. Tuto akci nelze vrátit.'))return;localStorage.removeItem(KEY);s={vehicle:'',last:null,total:0,trips:[],closed:[],defects:[],handoffs:[],start:null,startedAt:null,active:false};$('vehicle').value='';$('start').value='';$('newKm').value='';$('handoffNote').value='';render();alert('Veškerá evidence byla vymazána.')}
+$('export').onclick=()=>{let rows=[['Typ záznamu','Datum a čas','Vozidlo','Počáteční km','Konečné km','Celkem km','Poznámka / vzkaz'],...s.closed.map(x=>['Uzavřená směna',stamp(x.startedAt),x.vehicle,x.start,x.end,x.total,'']),...s.handoffs.map(x=>['Předání vozidla',stamp(x.createdAt),x.vehicle,'',x.km,'',x.note||'Bez poznámky'])];let csv='\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');let a=document.createElement('a'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.href=url;a.download='evidence-km-a-predani.csv';a.click();URL.revokeObjectURL(url)}
+function encodeHandoff(obj){const bytes=new TextEncoder().encode(JSON.stringify(obj));let bin='';bytes.forEach(b=>bin+=String.fromCharCode(b));return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function decodeHandoff(token){const base=token.replace(/-/g,'+').replace(/_/g,'/');const padded=base+'='.repeat((4-base.length%4)%4);const bin=atob(padded);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));return JSON.parse(new TextDecoder().decode(bytes))}
+$('shareState').onclick=async()=>{
+ const source=currentVehicleAndKm();
+ if(!source){$('handoffMessage').textContent='Není k dispozici platný stav kilometrů. Nejdřív zahaj nebo uzavři směnu.';return}
+ const note=$('handoffNote').value.trim();
+ const record={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),vehicle:source.vehicle,km:source.km,note,createdAt:new Date().toISOString(),direction:'odesláno'};
+ const data={v:3,id:record.id,vehicle:source.vehicle,km:source.km,note,createdAt:record.createdAt};
+ const url=new URL(location.href);url.search='';url.hash='';url.searchParams.set('predani',encodeHandoff(data));
+ const payload={title:'Předání vozidla',text:`Vozidlo ${data.vehicle}, stav ${data.km} km, ${note||'bez poznámky'}`,url:url.href};
+ try{
+  if(navigator.share){await navigator.share(payload);s.handoffs.push(record);save();$('handoffMessage').textContent='Předání bylo připraveno ke sdílení.'}
+  else if(navigator.clipboard){await navigator.clipboard.writeText(url.href);s.handoffs.push(record);save();$('handoffMessage').textContent='Odkaz na společné předání byl zkopírován.'}
+  else{$('handoffMessage').textContent='Sdílení není v tomto prohlížeči dostupné.'}
+ }catch(e){if(e.name!=='AbortError')$('handoffMessage').textContent='Sdílení se nepodařilo. Zkus to znovu.'}
+};
+function checkIncomingHandoff(){
+ const token=new URLSearchParams(location.search).get('predani');
+ if(!token)return;
+ try{
+  const d=decodeHandoff(token);
+  if(d.v!==3||typeof d.vehicle!=='string'||!d.vehicle.trim()||!Number.isSafeInteger(d.km)||d.km<0||typeof d.note!=='string')throw new Error('invalid');
+  const already=s.handoffs.some(x=>x.id===d.id);
+  if(!already)s.handoffs.push({id:typeof d.id==='string'&&d.id?d.id:'p'+Date.now().toString(36),vehicle:d.vehicle,km:d.km,note:d.note.trim(),createdAt:d.createdAt||new Date().toISOString(),direction:'přijato'});
+  let kmMessage='';
+  if(s.active){kmMessage=' V tomto telefonu už je zahájená směna, proto stav kilometrů nebyl převzat.'}
+  else{$('vehicle').value=d.vehicle;$('start').value=String(d.km)}
+  save();
+  const noteSummary=d.note.trim()?`Poznámka: ${d.note.trim()}`:'Bez poznámky.';
+  const msg=`Přijato předání vozidla ${d.vehicle}, stav ${d.km} km. ${noteSummary}${kmMessage}`;
+  $('handoffMessage').textContent=msg;
+  $('handoffCard').scrollIntoView({behavior:'smooth',block:'start'});
+  alert(msg+' Dosavadní historie zůstává zachována.');
+ }catch(e){alert('Odkaz pro předání vozidla je neplatný nebo poškozený.')}
+}
+render();checkIncomingHandoff();
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('./service-worker.js').catch(err=>console.log('PWA offline režim:',err))})}
+</script></body></html>
