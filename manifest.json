@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Evidence kilometrů",
-  "short_name": "Evidence km",
+  "name": "Počítání kilometrů",
+  "short_name": "Kilometry",
   "description": "Denní evidence směn a výjezdů",
   "lang": "cs-CZ",
   "start_url": "./",
